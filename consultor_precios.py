@@ -231,18 +231,19 @@ COOKIE_AUTH_CONSULTOR = "auth_consultor_1"          # cookie propia (no se compa
 
 @st.cache_resource
 def _servicio_drive_login():
-    """Conexión a Drive con cuenta de servicio (misma variable GOOGLE_CREDENTIALS que app.py), solo para leer usuarios."""
-    try:
-        creds_raw = os.environ["GOOGLE_CREDENTIALS"] if "GOOGLE_CREDENTIALS" in os.environ else st.secrets["GOOGLE_CREDENTIALS"]
-        creds_dict = json.loads(creds_raw) if isinstance(creds_raw, str) else dict(creds_raw)
-        creds = service_account.Credentials.from_service_account_info(
-            creds_dict, scopes=['https://www.googleapis.com/auth/drive.readonly'])
-        return build('drive', 'v3', credentials=creds)
-    except Exception as e:
-        print(f"Error conectando a Drive para login: {e}")
-        return None
+    """Conexión a Drive con cuenta de servicio (misma variable GOOGLE_CREDENTIALS que app.py), solo para leer usuarios.
+    Si falla, lanza el error (así Streamlit no lo guarda en caché y se reintenta en el próximo intento)."""
+    if "GOOGLE_CREDENTIALS" in os.environ:
+        creds_raw = os.environ["GOOGLE_CREDENTIALS"]
+    else:
+        creds_raw = st.secrets["GOOGLE_CREDENTIALS"]
+    creds_dict = json.loads(creds_raw) if isinstance(creds_raw, str) else dict(creds_raw)
+    creds = service_account.Credentials.from_service_account_info(
+        creds_dict, scopes=['https://www.googleapis.com/auth/drive.readonly'])
+    return build('drive', 'v3', credentials=creds)
 
 def obtener_usuario_desde_csv(rut):
+    st.session_state['_login_err'] = ""
     try:
         service = _servicio_drive_login()
         fh = io.BytesIO()
@@ -255,8 +256,11 @@ def obtener_usuario_desde_csv(rut):
         limpiar = lambda t: re.sub(r'[^a-zA-Z0-9]', '', str(t)).upper().strip()
         df_u['rut_clean'] = df_u['rut'].apply(limpiar)
         user = df_u[df_u['rut_clean'] == limpiar(rut)]
+        st.session_state['_login_dbg'] = f"columnas={list(df_u.columns)} | usuarios={len(df_u)} | rut_encontrado={not user.empty}"
         return user.iloc[0].to_dict() if not user.empty else None
-    except Exception:
+    except Exception as e:
+        st.session_state['_login_err'] = f"{type(e).__name__}: {e}"
+        print(f"[LOGIN CONSULTOR] {st.session_state['_login_err']}")
         return None
 
 if 'auth' not in st.session_state:
@@ -287,8 +291,12 @@ if not st.session_state['auth']:
                 })
                 cookie_manager.set(COOKIE_AUTH_CONSULTOR, u_rut, expires_at=datetime.now() + timedelta(hours=12))
                 st.rerun()
+            elif st.session_state.get('_login_err'):
+                st.error(f"No se pudo consultar la lista de usuarios en Drive: {st.session_state['_login_err']}")
             else:
                 st.error("Usuario o clave incorrectos")
+                if st.query_params.get("debug") == "1":
+                    st.caption(st.session_state.get('_login_dbg', ''))
         st.link_button("🆘 Solicitar nueva clave", "https://wa.me/56950419696?text=Hola,%20olvidé%20mi%20clave", use_container_width=True)
     st.stop()
 
