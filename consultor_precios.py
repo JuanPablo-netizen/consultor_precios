@@ -7,8 +7,14 @@ import fitz
 import unicodedata
 import plotly.express as px
 from fpdf import FPDF
-from datetime import datetime
+from datetime import datetime, timedelta
 import concurrent.futures
+import os
+import json
+import extra_streamlit_components as stx
+from google.oauth2 import service_account
+from googleapiclient.discovery import build
+from googleapiclient.http import MediaIoBaseDownload
 
 
 def normalizar_texto_pdf(texto):
@@ -219,24 +225,71 @@ st.set_page_config(
     initial_sidebar_state="collapsed"
 )
 
-# --- CONTROL DE ACCESO: solo se permite entrar mediante el botón del Panel de Gestión (app.py) ---
-CLAVE_ACCESO_CONSULTOR = "curico1-2026-xk9"  # debe ser IDÉNTICA a la que pusiste en app.py
+# --- CONTROL DE ACCESO: login propio (RUT + contraseña), independiente de app.py ---
+ID_USUARIOS = "1hawZfl8jUVQ8-dWsEhaoHZkucKQZu0G9"   # mismo CSV de usuarios que usa app.py
+COOKIE_AUTH_CONSULTOR = "auth_consultor_1"          # cookie propia (no se comparte con app.py)
 
-try:
-    clave_recibida = st.query_params.get("acceso", "")
-except Exception:
-    clave_recibida = st.experimental_get_query_params().get("acceso", [""])[0]
+@st.cache_resource
+def _servicio_drive_login():
+    """Conexión a Drive con cuenta de servicio (misma variable GOOGLE_CREDENTIALS que app.py), solo para leer usuarios."""
+    try:
+        creds_raw = os.environ["GOOGLE_CREDENTIALS"] if "GOOGLE_CREDENTIALS" in os.environ else st.secrets["GOOGLE_CREDENTIALS"]
+        creds_dict = json.loads(creds_raw) if isinstance(creds_raw, str) else dict(creds_raw)
+        creds = service_account.Credentials.from_service_account_info(
+            creds_dict, scopes=['https://www.googleapis.com/auth/drive.readonly'])
+        return build('drive', 'v3', credentials=creds)
+    except Exception as e:
+        print(f"Error conectando a Drive para login: {e}")
+        return None
 
-if clave_recibida != CLAVE_ACCESO_CONSULTOR:
-    st.markdown("""
-        <div style="max-width:420px; margin: 15% auto; text-align:center; padding: 25px;
-                    background-color:#FEE2E2; border:2px solid #D32F2F; border-radius:15px;">
-            <h2 style="color:#D32F2F; margin:0;">🔒 Acceso restringido</h2>
-            <p style="color:#D32F2F; font-weight:700; margin-top:10px;">
-                Debes ingresar por tu panel de Gestión
-            </p>
-        </div>
-    """, unsafe_allow_html=True)
+def obtener_usuario_desde_csv(rut):
+    try:
+        service = _servicio_drive_login()
+        fh = io.BytesIO()
+        downloader = MediaIoBaseDownload(fh, service.files().get_media(fileId=ID_USUARIOS))
+        done = False
+        while not done:
+            _, done = downloader.next_chunk()
+        df_u = pd.read_csv(io.BytesIO(fh.getvalue()), encoding='utf-8-sig')
+        df_u.columns = [str(c).strip().lower() for c in df_u.columns]
+        limpiar = lambda t: re.sub(r'[^a-zA-Z0-9]', '', str(t)).upper().strip()
+        df_u['rut_clean'] = df_u['rut'].apply(limpiar)
+        user = df_u[df_u['rut_clean'] == limpiar(rut)]
+        return user.iloc[0].to_dict() if not user.empty else None
+    except Exception:
+        return None
+
+if 'auth' not in st.session_state:
+    st.session_state['auth'] = False
+
+cookie_manager = stx.CookieManager()
+cookie_auth = cookie_manager.get(cookie=COOKIE_AUTH_CONSULTOR)
+
+# Ingreso automático si hay cookie vigente (12 h)
+if cookie_auth and not st.session_state['auth']:
+    user_data = obtener_usuario_desde_csv(cookie_auth)
+    if user_data:
+        st.session_state.update({
+            'auth': True, 'u_nombre': user_data['nombre'], 'u_rol': user_data['rol'], 'u_rut': cookie_auth
+        })
+
+if not st.session_state['auth']:
+    _c1, _c2, _c3 = st.columns([1, 1.2, 1])
+    with _c2:
+        st.markdown('<h2 style="text-align:center; color:#1E3A8A;">Consultor de Precios Curicó</h2>', unsafe_allow_html=True)
+        u_rut = st.text_input("RUT (con guión)")
+        u_pass = st.text_input("Contraseña", type="password")
+        if st.button("Entrar", use_container_width=True, type="primary"):
+            user_data = obtener_usuario_desde_csv(u_rut)
+            if user_data and str(u_pass) == str(user_data['clave']):
+                st.session_state.update({
+                    'auth': True, 'u_nombre': user_data['nombre'], 'u_rol': user_data['rol'], 'u_rut': u_rut
+                })
+                cookie_manager.set(COOKIE_AUTH_CONSULTOR, u_rut, expires_at=datetime.now() + timedelta(hours=12))
+                st.rerun()
+            else:
+                st.error("Usuario o clave incorrectos")
+        st.link_button("🆘 Solicitar nueva clave", "https://wa.me/56950419696?text=Hola,%20olvidé%20mi%20clave", use_container_width=True)
     st.stop()
 
 # --- 2. FUNCIONES DE APOYO (Sonido y Auto-Enter) ---
