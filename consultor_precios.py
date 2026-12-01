@@ -150,7 +150,7 @@ def clasificar_tipo_producto_inteligente(df, columna_desc='descripcion', columna
 #     compartidas como "Cualquiera con el enlace: Lector", igual que tu archivo de precios.
 #  3) Reemplaza los 3 valores de abajo con tus datos reales.
 
-DRIVE_API_KEY = "AIzaSyAy8ii9mbAfcgM5DJgDHNEQ42hAQYH4UGQ"
+DRIVE_API_KEY = os.environ.get("DRIVE_API_KEY", "AIzaSyAy8ii9mbAfcgM5DJgDHNEQ42hAQYH4UGQ")
 
 # ID de la carpeta "CATALOGOS" (se obtiene abriendo la carpeta en Drive y copiando
 # el código que aparece al final de la URL: drive.google.com/drive/folders/AQUI_VA_EL_ID)
@@ -233,11 +233,18 @@ COOKIE_AUTH_CONSULTOR = "auth_consultor_1"          # cookie propia (no se compa
 def _servicio_drive_login():
     """Conexión a Drive con cuenta de servicio (misma variable GOOGLE_CREDENTIALS que app.py), solo para leer usuarios.
     Si falla, lanza el error (así Streamlit no lo guarda en caché y se reintenta en el próximo intento)."""
-    if "GOOGLE_CREDENTIALS" in os.environ:
-        creds_raw = os.environ["GOOGLE_CREDENTIALS"]
-    else:
-        creds_raw = st.secrets["GOOGLE_CREDENTIALS"]
+    creds_raw = os.environ.get("GOOGLE_CREDENTIALS")
+    if not creds_raw:
+        try:
+            creds_raw = st.secrets["GOOGLE_CREDENTIALS"]
+        except Exception:
+            raise RuntimeError(
+                "Falta GOOGLE_CREDENTIALS: defínela como variable de entorno "
+                "en el servidor o en .streamlit/secrets.toml"
+            )
     creds_dict = json.loads(creds_raw) if isinstance(creds_raw, str) else dict(creds_raw)
+    if "private_key" in creds_dict:
+        creds_dict["private_key"] = creds_dict["private_key"].replace("\\n", "\n")
     creds = service_account.Credentials.from_service_account_info(
         creds_dict, scopes=['https://www.googleapis.com/auth/drive.readonly'])
     return build('drive', 'v3', credentials=creds)
