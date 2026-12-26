@@ -1,4 +1,5 @@
 import streamlit as st
+import os
 import pandas as pd
 import requests
 import io
@@ -499,6 +500,14 @@ with st.sidebar:
     st.markdown("### ⏰ Archivos PDF")
     if st.button("⚙️ Revisa Catálogos e Instructivos", use_container_width=True):
         st.session_state.vista_actual = "instructivos"
+        st.rerun()
+
+# --- 5.6 BOTÓN ETIQUETAS Y CONTEO (barras.py) ---
+with st.sidebar:
+    st.markdown("---")
+    st.markdown("### 🏷️ Códigos de Barras")
+    if st.button("🏷️ Etiquetas y Conteo de Cajas", use_container_width=True):
+        st.session_state.vista_actual = "barras"
         st.rerun()
 
 # --- 6. INTERFAZ Y FLUJO ---
@@ -1692,3 +1701,17 @@ elif st.session_state.vista_actual == "escaner":
         if st.button("🔄 CONSULTAR OTRO PRODUCTO", use_container_width=True):
             st.session_state.estado = "esperando"
             st.rerun()
+
+# =======================================================
+# --- VISTA 4: ETIQUETAS Y CONTEO DE CAJAS (barras.py) ---
+# =======================================================
+elif st.session_state.vista_actual == "barras":
+    if st.button("⬅️ VOLVER AL CONSULTOR", use_container_width=True, key="volver_barras"):
+        st.session_state.vista_actual = "escaner"
+        st.rerun()
+
+    # Ejecuta barras.py (en la misma carpeta) sin modificarlo
+    ruta_barras = os.path.join(os.path.dirname(os.path.abspath(__file__)), "barras.py")
+    with open(ruta_barras, encoding="utf-8") as archivo_barras:
+        codigo_barras = compile(archivo_barras.read(), ruta_barras, "exec")
+    exec(codigo_barras, {"__file__": ruta_barras, "__name__": "barras"})

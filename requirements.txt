@@ -10,3 +10,4 @@ fpdf2
 PyMuPDF
 streamlit-keyup
 plotly
+reportlab
